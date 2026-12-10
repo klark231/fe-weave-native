@@ -730,6 +730,10 @@
     <string name="s2_add_pick_nup">Pick your game\'s .nup file</string>
     <string name="s2_add_added_dump">Added %1$s. It is prepared the first time you play it.</string>
     <string name="s2_add_no_pack_title">Pack not found</string>
+    <string name="fw_arrange_title">Arrange as a dump?</string>
+    <string name="fw_arrange">This folder is one version\'s files (exefs/ and romfs/), as PC emulators load a game: %1$s, a version this app runs. To prepare it on this phone, its exefs/ and romfs/ are moved into %2$s. They are renamed in place, nothing is copied, and it takes a moment. An emulator that loads this folder as it is now would need the new path.</string>
+    <string name="fw_arrange_ok">Arrange and add</string>
+    <string name="fw_arrange_failed">The folder could not be arranged, and nothing was moved: %1$s</string>
     <string name="s2_add_no_pack">No pack was found for it, and this folder is one version\'s files (exefs/ and romfs/), not a whole dump. Pick the pack folder (with pack.tsv), or add the whole dump (the folder with base/ or updates/, or its .nup) to prepare it on this phone.</string>
     <string name="s2_guide_title">Getting started</string>
     <string name="s2_guide_replay">Learn how to add a game and solve .nup import problems</string>

@@ -2195,6 +2195,34 @@ public final class MainActivity extends Activity {
         }, "nx-add-game").start();
     }
 
+    /**
+     * FE Weave Native: a one-version folder (VersionFolder) of a version this app runs: asks to move its exefs/ and RomFS into base/ or updates/&lt;v&gt;/ inside it
+     * (renamed, nothing copied), then adds it again, now a dump Prepare starts from. The other way, its pack folder, is still offered
+     */
+    private void offerArrange(File game, long v) {
+        String where = game.getName() + "/" + VersionFolder.target(v) + "/";
+        new AlertDialog.Builder(this).setTitle(R.string.fw_arrange_title)
+                .setMessage(getString(R.string.fw_arrange, DumpLayout.name(v), where))
+                .setPositiveButton(R.string.fw_arrange_ok, (d, w) -> new Thread(() -> {
+                    String err = null;
+                    try { VersionFolder.arrange(game, v); } catch (IOException e) { err = e.getMessage(); }
+                    android.util.Log.i("Swap2Native", "Add game: " + game + (err == null ? " arranged as a dump (" + where + ")" : " not arranged: " + err));
+                    String fe = err;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (fe != null) { error(getString(R.string.fw_arrange_failed, fe)); return; }
+                        addAll(java.util.Collections.singletonList(game), true);
+                    });
+                }, "nx-arrange").start())
+                .setNeutralButton(R.string.s2_pick_pack, (d, w) -> {
+                    pendingGame = game;
+                    pendingId = null;
+                    try { pendingId = Pack.titleIdOf(game); } catch (IOException e) { /* (the picker then checks the pack against nothing) */ }
+                    pickFolder(PICK_PACK, getString(R.string.s2_pick_pack_title));
+                })
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
     private void added(List<Pick> picks, boolean single) {
         // The library's search: a game the user adds again loses its remembered refusal or removal; one this check refuses is remembered (its reason said here)
         List<String> back = new ArrayList<>(), refusedNow = new ArrayList<>();
@@ -2231,6 +2259,10 @@ public final class MainActivity extends Activity {
                         .setMessage(getString(R.string.s2_add_attention, k.name, k.holdsShown == null ? "" : k.holdsShown))
                         .setPositiveButton(android.R.string.ok, null).show();
                 return;
+            }
+            if (VersionFolder.is(k.game)) {   // FE Weave Native: exefs/ and romfs/ at the top, as PC emulators load it: arranged as a dump here, if it is a version this app runs
+                long v = VersionFolder.version(k.game, Profile.of(k.id));
+                if (v >= 0) { offerArrange(k.game, v); return; }
             }
             pendingGame = k.game;
             pendingId = k.id;
