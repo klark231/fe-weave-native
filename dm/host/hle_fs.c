@@ -917,6 +917,24 @@ void fs_recent_dump(void) {   // (crash handler: fprintf, as the rest of the rep
         if (g_fs_recent[i].size) fprintf(stderr, "[dm]   [%.2fs] %s (at %#llx, %llu bytes%s)\n", g_fs_recent[i].t, g_fs_recent[i].path, (unsigned long long)g_fs_recent[i].off, (unsigned long long)g_fs_recent[i].size, times);
         else fprintf(stderr, "[dm]   [%.2fs] %s%s\n", g_fs_recent[i].t, g_fs_recent[i].path, times); }
 }
+// A FileHandle is the descriptor shifted left by 4 (FH_OUT), so descriptor 0 becomes the null handle: the game takes it for a failed open, and the host's
+// ReadFile / GetFileSize / CloseFile refuse it. In an Android app process 0..2 may be closed (no terminal; something in the process closed them), and open(2)
+// then returns the lowest free one. Fire Emblem Fortune's Weave aborts in its sound setup when the first file it opens comes back as handle 0 (GetFileSize on
+// the handle OpenFile just gave it, main+0x2b3730; upstream #303). So 0..2 are held on /dev/null from the host's load, and a descriptor below 3 that open
+// returns anyway is moved above them.
+__attribute__((constructor)) static void fs_hold_std_fds(void) {
+    for (int i = 0; i < 3; i++) if (fcntl(i, F_GETFD) < 0 && errno == EBADF) {
+        int n = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (n >= 0 && n != i) { close(n); break; }   // (a lower one was free after all: leave the rest to fs_high_fd)
+    }
+}
+static int fs_high_fd(int fd, const char *hp) {   // fd < 3 → the same file on a descriptor ≥ 3; 0 when that fails (the file is closed)
+    int hi = fcntl(fd, F_DUPFD_CLOEXEC, 3), e = errno;
+    static _Atomic int said; if (!said++) LOG("[RED] fs open %s returned descriptor %d (stdin/stdout/stderr were closed): moved to %d", hp, fd, hi);
+    close(fd);
+    if (hi < 0) { errno = e; err_res("fcntl F_DUPFD", hp); return 0; }
+    return hi;
+}
 HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Result, h_fs_OpenFile, uint64_t *out, const char *path, int mode) {
     int mi; int64_t k; uint64_t fst0 = now_ns();
     if (img_path(path, &mi, &k)) {
@@ -939,6 +957,7 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
     if (mode & (MODE_WRITE | MODE_APPEND)) RW();
     int fd = open(hp, (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
     if (fd < 0) return err_res("open", hp);
+    if (fd < 3 && !(fd = fs_high_fd(fd, hp))) return RES_FAIL;
     struct stat st; fstat(fd, &st);
     if (S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
     if (fd >= (int)sizeof g_fmode) die("fd beyond the table");

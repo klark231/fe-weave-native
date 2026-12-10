@@ -1,0 +1,121 @@
+# FE Weave Native: Swap2-Native's launcher built for Fire Emblem Fortune's Weave (04007EF01F8AE000) only, as a signed release APK.
+#   push to test  → build only (artifact)          tag v*  → build + GitHub release with the APK
+#   workflow_dispatch → build only
+# The on-device packer's stage (android/ondevice/build.sh: CPython 3.14 for Android, Capstone, lz4, zbic, the NativeAOT shader translator, SPIRV-Tools) is built here
+# on Linux and cached by the hash of everything that goes into it.
+name: FE Weave Native
+
+on:
+  push:
+    branches: [test]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: feweave-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GAME: 04007EF01F8AE000
+  APP: feweave
+  LABEL: FE Weave Native
+  NDK_VERSION: 28.2.13676358
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zsh ninja-build > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          # NativeAOT strips the translator with objcopy: give it the NDK's llvm-objcopy, which knows arm64 ELF
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -sf "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy" "$RUNNER_TEMP/bin/objcopy"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Packer stage (cache)
+        id: stage
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/packwork/stage
+          key: stage-v1-${{ env.NDK_VERSION }}-${{ hashFiles('android/ondevice/**', 'dm/gfx/tools/dmsh_xlate/**', 'dm/gfx/tools/dmsh_xlate_android/**', 'dm/gfx/tools/xlate_tree.py', 'dm/third_party/ryujinx/**') }}
+
+      - name: Build the packer stage
+        if: steps.stage.outputs.cache-hit != 'true'
+        run: |
+          zsh android/ondevice/build.sh "$RUNNER_TEMP/packwork" || {
+            for f in "$RUNNER_TEMP"/packwork/*.log "$RUNNER_TEMP"/packwork/build/*.log "$RUNNER_TEMP"/packwork/spvtools/*.log; do
+              [ -f "$f" ] && { echo "::group::$f"; tail -60 "$f"; echo "::endgroup::"; }
+            done
+            exit 1; }
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ] || { echo "::error::KEYSTORE_BASE64, KEY_ALIAS and KEY_PASSWORD secrets are needed (release builds are signed)"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          { echo "NX_SIGN_STORE=$RUNNER_TEMP/release.jks"; echo "NX_SIGN_ALIAS=$KEY_ALIAS"; echo "NX_SIGN_PASS=$KEY_PASSWORD"; } >> "$GITHUB_ENV"
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0-${GITHUB_SHA::7}"; fi
+          echo "VERSION_NAME=$V" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+
+      - name: Build the APK
+        working-directory: android/app
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon --stacktrace apk \
+            -PnxPackStage="$RUNNER_TEMP/packwork/stage" \
+            -PnxGames="$GAME" -PnxApp="$APP" -PnxLabel="$LABEL" \
+            -PnxVersion="$VERSION_NAME" -PnxVersionCode="$VERSION_CODE"
+
+      - name: Check it is a signed release
+        run: |
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          A=android/app/out/swap2-native-$APP.apk
+          "$BT/aapt2" dump badging "$A" | grep -q "application-debuggable" && { echo "::error::the APK is debuggable"; exit 1; }
+          "$BT/apksigner" verify --print-certs "$A" | tee certs.txt
+          grep -qi "CN=Android Debug" certs.txt && { echo "::error::signed with the debug key"; exit 1; }
+          mkdir -p dist && cp "$A" "dist/FE-Weave-Native-$VERSION_NAME.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FE-Weave-Native-${{ env.VERSION_NAME }}
+          path: dist/*.apk
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T="$GITHUB_REF_NAME"
+          gh release view "$T" > /dev/null 2>&1 || gh release create "$T" --title "FE Weave Native $T" --notes "Fire Emblem Fortune's Weave (v131072) on Android, built on Swap2-Native. Signed release build."
+          gh release upload "$T" dist/*.apk --clobber
