@@ -22,7 +22,8 @@ As Swap2-Native ([android/README.md](android/README.md)): put the dump in `/sdca
 - `dm/host/hle_fs.c`: the guest never gets descriptor 0 as a file handle (handle 0 is the null handle). Swap2-Native/Banana Native #303: the game aborted at start in
   its sound setup (`GetFileSize` on the handle `OpenFile` had just returned, `main+0x2b3730`). Descriptors 0..2 are held on `/dev/null` from the host's load, and a
   descriptor below 3 that `open` returns anyway is moved above them.
-- Add game: a folder with `exefs/` and `romfs/` at its top (the layout PC emulators such as Eden or Eglantine load) is recognised by its main's build ID, and
-  the app offers to arrange it as a dump in place (`updates/<version>/` or `base/`, renamed, nothing copied) so it can be prepared (`VersionFolder.java`), behind a
-  progress window (files moved of all). A move cut short is finished by adding the folder again (the loose files win over a partial copy).
+- Loose game folders: a folder with `exefs/` and `romfs/` (or `romfs.bin`) at its top, the layout PC emulators such as Eden or Eglantine load, is a dump
+  as it is: its version is the profile build its `exefs/main` is, and it is prepared and played in place, nothing moved or copied (`DumpLayout.loose`,
+  `scripts/pack_dump.py` `loose_version`, `DumpCheck`). A folder where a move of those files into `base/` or `updates/<version>/` was cut short is offered
+  "Finish moving" behind a progress window (`VersionFolder.java`; renames only, the files still at the top win).
 - `android/app/build.gradle`: a release key in the environment (`NX_SIGN_*`) signs test-app builds too, not debuggable.

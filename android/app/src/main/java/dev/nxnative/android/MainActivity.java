@@ -2273,7 +2273,9 @@ public final class MainActivity extends Activity {
                 else error(k.error);
                 return;
             }
-            if (VersionFolder.pending(k.game)) {   // FE Weave Native: exefs/ and romfs/ at the top (as PC emulators load it), or a move of them cut short: arranged as a dump here
+            // FE Weave Native: a folder with exefs/ and romfs/ at its top (as PC emulators load it) is a dump as it is (DumpLayout.loose: read in place). One where a
+            // move of them into base/ or updates/ was cut short (a file manager stopped half way) is neither: offer to finish that move
+            if (VersionFolder.pending(k.game) && DumpLayout.loose(k.game) < 0) {
                 long v = VersionFolder.version(k.game, Profile.of(k.id));
                 if (v >= 0) { offerArrange(k.game, v); return; }
             }

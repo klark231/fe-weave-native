@@ -2,8 +2,11 @@ package dev.nxnative.android;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Where a dump keeps each version's code and RomFS (after Banana Native's DumpLayout, eden/v0.3.11). Dumps come in three layouts: the base alone (base/, or a
@@ -11,15 +14,22 @@ import java.util.List;
  * (updates/&lt;v&gt;/, or a .nup with only update/&lt;v&gt;: a "merged" dump), or both. A version is one that has an exefs/main of its own (the base is version
  * 0); its ExeFS and its RomFS are its own when it has them, else the base's (an update overrides the base, part by part). A version folder's RomFS is its
  * romfs/ with files or a romfs.bin image beside it (Pack.romfsIn). No Android classes: the JVM tests run it.
+ * <p>
+ * FE Weave Native: a fourth layout, the loose one PC emulators (Eden, Eglantine) load a game from: exefs/ and romfs/ (or romfs.bin) at the folder's top, no
+ * base/ or updates/. It is one version, and its folder names no version, so the version is the profile's build its exefs/main is (game.tsv build rows,
+ * Profile.buildMap: the same build IDs DumpCheck checks). That version's folder is the game folder itself (dir), so every reader of a version's parts (path,
+ * DumpCheck, the packer through scripts/pack_dump.py, which finds it the same way) takes it in place: nothing is moved or copied.
  */
 final class DumpLayout {
     private DumpLayout() {}
 
-    /** The versions a dump holds (each with its own exefs/main), lowest first; the base is version 0. A one-version folder (exefs/ at its top) has none: it needs a pack made elsewhere */
+    /** The versions a dump holds (each with its own exefs/main), lowest first; the base is version 0. A loose folder (exefs/ at its top) holds the one its main is (loose) */
     static List<Long> versions(File dump) {
         List<Long> out = new ArrayList<>();
         try {
-            if (Nup.isNup(dump)) {
+            long lv = loose(dump);
+            if (lv >= 0) out.add(lv);
+            else if (Nup.isNup(dump)) {
                 Nup n = Nup.open(dump);
                 for (Nup.Pkg p : n.packages)
                     if ((p.kind == Nup.BASE || p.kind == Nup.UPDATE) && isFile(n, p, "exefs/main")) out.add(p.kind == Nup.BASE ? 0L : p.version);
@@ -46,8 +56,51 @@ final class DumpLayout {
         return v.isEmpty() ? -1 : v.get(v.size() - 1);
     }
 
-    /** A folder dump's folder of a version: updates/&lt;v&gt;, else base/ */
-    static File dir(File dump, long v) { return new File(dump, v == 0 ? "base" : "updates/" + v); }
+    /** A folder dump's folder of a version: updates/&lt;v&gt;, else base/; a loose folder's own version is the folder itself */
+    static File dir(File dump, long v) { return loose(dump) == v ? dump : new File(dump, v == 0 ? "base" : "updates/" + v); }
+
+    /** What the cache below holds for a folder: its main's path, size and time, so a folder changed since is looked at again */
+    private static final Map<String, long[]> LOOSE = new HashMap<>();
+
+    /**
+     * A loose folder's version: exefs/main and exefs/main.npdm and a RomFS (romfs/ with files, or romfs.bin) at its top, no base/ or updates/, and a main
+     * whose NSO build ID is one of its title's profile builds (Profile.buildMap, matched on the 16 bytes game.tsv keeps). -1 when the folder is not one: another
+     * layout, no profile for the title in this APK, or a main of no build the profile knows (DumpCheck then says what it is not)
+     */
+    static long loose(File dump) {
+        if (dump == null || Nup.isNup(dump)) return -1;
+        File main = new File(dump, "exefs/main"), npdm = new File(dump, "exefs/main.npdm");
+        if (!main.isFile() || !npdm.isFile() || new File(dump, "base").exists() || new File(dump, "updates").exists()) return -1;
+        String key = main.getAbsolutePath();
+        long len = main.length(), time = main.lastModified();
+        synchronized (LOOSE) {
+            long[] c = LOOSE.get(key);
+            if (c != null && c[0] == len && c[1] == time) return Pack.romfsIn(dump) != null ? c[2] : -1;
+        }
+        long v = -1;
+        try {
+            Profile p = Profile.of(Pack.programId(npdm));
+            String bid = buildId(main);
+            if (p != null) for (Map.Entry<Long, Map<String, String>> e : p.buildMap().entrySet()) {
+                String want = e.getValue().get("main");
+                if (want != null && !want.isEmpty() && bid.startsWith(want)) { v = e.getKey(); break; }
+            }
+        } catch (IOException | RuntimeException e) {
+            v = -1;
+        }
+        synchronized (LOOSE) { LOOSE.put(key, new long[] {len, time, v}); }
+        return v >= 0 && Pack.romfsIn(dump) != null ? v : -1;
+    }
+
+    /** An NSO's build ID (its header's 32 bytes at 0x40), lower-case hex */
+    private static String buildId(File nso) throws IOException {
+        byte[] h = new byte[0x60];
+        try (RandomAccessFile f = new RandomAccessFile(nso, "r")) { f.readFully(h); }
+        if (h[0] != 'N' || h[1] != 'S' || h[2] != 'O' || h[3] != '0') throw new IOException(nso + " is not an NSO");
+        StringBuilder b = new StringBuilder();
+        for (int i = 0x40; i < 0x60; i++) b.append(String.format(java.util.Locale.ROOT, "%02x", h[i] & 0xff));
+        return b.toString();
+    }
 
     /**
      * Where a part of a version is, as the tools take it: "exefs[/…]" or "romfs[/…]" of the version itself, else of the base. A folder's path (its romfs/

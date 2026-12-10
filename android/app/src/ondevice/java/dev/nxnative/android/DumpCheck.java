@@ -58,7 +58,7 @@ final class DumpCheck {
     private DumpCheck() {}
 
     /** The folder of one version of a dump: base/ for version 0 (the base game), else updates/<version>/ */
-    static File versionDir(File dump, long version) { return new File(dump, version == 0 ? "base" : "updates/" + version); }
+    static File versionDir(File dump, long version) { return DumpLayout.dir(dump, version); }   // (a loose folder's own version: the folder itself)
 
     /**
      * A path inside one version of a dump, as the tools take it: a folder's &lt;dump&gt;/updates/&lt;version&gt;/&lt;sub&gt; (base/ for 0), a .nup's
@@ -107,9 +107,17 @@ final class DumpCheck {
         }
         if (!dump.isDirectory()) return dump + " is not a folder this app can read. Check that All files access is on.";
         File npdm = Pack.npdmOf(dump);   // base/exefs/main.npdm, else the newest update's (a dump of the update alone: DumpLayout)
-        if (npdm == null || npdm.equals(new File(dump, "exefs/main.npdm"))) {
-            if (new File(dump, "exefs/main.npdm").isFile())
-                return dump.getName() + " is one version's folder. Pick the dump folder above it, the one with base/ (and updates/).";
+        boolean loose = DumpLayout.loose(dump) >= 0;   // exefs/ and romfs/ at the top, of a build the profile knows: the version it is, read in place
+        if (npdm == null || !loose && npdm.equals(new File(dump, "exefs/main.npdm"))) {
+            if (new File(dump, "exefs/main.npdm").isFile()) {   // exefs/ at the top, but not a loose folder this app can use: say which part is the problem
+                if (new File(dump, "base").exists() || new File(dump, "updates").exists())
+                    return dump.getName() + " has exefs/ at its top and base/ or updates/ beside it: keep one layout (a move of them that was cut short? Add the folder again to finish it).";
+                if (Pack.romfsIn(dump) == null) return dump.getName() + " has exefs/ but no romfs/ (with files) or romfs.bin beside it: the dump is incomplete.";
+                try {
+                    Profile lp = Profile.of(Pack.programId(new File(dump, "exefs/main.npdm")));
+                    if (lp != null) { r.titleId = lp.titleId; r.code = BUILD; return dump.getName() + "/exefs/main is no build this app knows. " + lp.supported(); }
+                } catch (IOException e) { /* the message below */ }
+            }
             return dump + " is not a dump folder: it has no base/exefs/main.npdm and no updates/<version>/exefs/main.npdm. Pick the folder with base/ or updates/ (and dlc/).";
         }
         try {
@@ -145,7 +153,7 @@ final class DumpCheck {
         }
         r.version = want;
         File up = versionDir(dump, want);
-        String upName = want == 0 ? "base" : "updates/" + want;
+        String upName = up.equals(dump) ? dump.getName() : want == 0 ? "base" : "updates/" + want;
         for (String f : new String[] {"exefs/main", "exefs/main.npdm"})
             if (!new File(up, f).isFile()) return upName + " has no " + f + ": the dump is incomplete.";
         if (!DumpLayout.hasRomfs(dump, want)) return upName + "/romfs is missing or empty (and there is no romfs.bin, nor the base's): the dump is incomplete.";

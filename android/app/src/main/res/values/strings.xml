@@ -730,9 +730,9 @@
     <string name="s2_add_pick_nup">Pick your game\'s .nup file</string>
     <string name="s2_add_added_dump">Added %1$s. It is prepared the first time you play it.</string>
     <string name="s2_add_no_pack_title">Pack not found</string>
-    <string name="fw_arrange_title">Arrange as a dump?</string>
-    <string name="fw_arrange">This folder holds the game as one version\'s files (exefs/ and romfs/ at its top, as PC emulators load it), or a move of them that was cut short: %1$s, a version this app runs. To prepare it on this phone, they are moved into %2$s. They are renamed in place, nothing is copied, and a window shows how far it is. If it is stopped, add the folder again to finish. An emulator that loads this folder as it is now would need the new path.</string>
-    <string name="fw_arrange_ok">Arrange and add</string>
+    <string name="fw_arrange_title">Finish moving the game files?</string>
+    <string name="fw_arrange">This folder holds %1$s, but its files are in two places: exefs/ or romfs/ at its top, and part of them already in %2$s, as a move that was stopped half way leaves them. They are put together in %2$s: renamed in place, nothing is copied, and the files still at the top win over a part that may have been cut short. A window shows how far it is; if it is stopped, add the folder again to finish.</string>
+    <string name="fw_arrange_ok">Finish moving</string>
     <string name="fw_arrange_failed">The folder could not be fully arranged: %1$s. What was moved stays moved; add the folder again to try the rest.</string>
     <string name="fw_arranging_title">Arranging the game folder</string>
     <string name="fw_arranging_start">Moving into %1$s…</string>

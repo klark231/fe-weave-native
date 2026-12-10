@@ -50,7 +50,7 @@ final class LibraryScan {
     /** Whether a game was changed so recently that it may still be being written; for a folder, its own time or that of its base/ or updates/ */
     static boolean settling(File g, long now) {
         long t = g.lastModified();
-        if (g.isDirectory()) for (String sub : new String[] {"base", "updates", "base/romfs", "base/exefs"}) t = Math.max(t, new File(g, sub).lastModified());
+        if (g.isDirectory()) for (String sub : new String[] {"base", "updates", "base/romfs", "base/exefs", "exefs", "romfs"}) t = Math.max(t, new File(g, sub).lastModified());
         return t > now - SETTLE_MS && t <= now + SETTLE_MS;
     }
 

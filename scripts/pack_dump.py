@@ -21,6 +21,7 @@
 import argparse, filecmp, os, shutil, struct, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dm/tools'))
+GAMES = Path(__file__).resolve().parents[1] / 'dm/games'   # the profiles (game.py): a loose folder's version is its main's build there (loose_version)
 import nup, romfs, romfs_image
 
 
@@ -114,8 +115,39 @@ def pack(src, img, say=print):
     say(f'  {n:,} entries, {img.stat().st_size / 2**30:.2f} GB')
 
 
-def updates(dump):   # {version: its folder} of updates/<version>/
+def updates(dump):   # {version: its folder} of updates/<version>/; a loose folder of an update: {its version: the folder itself}
+    if (lv := loose_version(dump)): return {lv: Path(dump)}
     return {int(p.name): p for p in (dump / 'updates').iterdir() if p.is_dir() and p.name.isdigit()} if (dump / 'updates').is_dir() else {}
+
+
+_loose = {}
+
+
+def loose_version(dump):
+    """A loose folder's version (FE Weave Native; android/app DumpLayout.loose does the same): exefs/main, exefs/main.npdm and a RomFS (romfs/ or romfs.bin) at
+    the folder's top and no base/ or updates/, the layout PC emulators load a game from. Its folder names no version, so the version is the profile's build
+    whose main has this main's build ID (game.tsv build rows, matched on the 16 bytes they keep). None when it is not one: another layout, no profile for the
+    title, or a main of no build the profile knows. The version's folder is the game folder itself (version_dir), read in place"""
+    if in_nup(str(dump)) or nup.is_nup(dump): return None
+    d = Path(dump)
+    main, npdm = d / 'exefs/main', d / 'exefs/main.npdm'
+    if not main.is_file() or not npdm.is_file() or (d / 'base').exists() or (d / 'updates').exists(): return None
+    st = main.stat(); key = (str(main.resolve()), st.st_size, st.st_mtime_ns)
+    if key not in _loose:
+        v = None
+        try:
+            if str(GAMES) not in sys.path: sys.path.insert(0, str(GAMES))
+            import game
+            g = game.load(f'{program_id(npdm):016X}')
+            with open(main, 'rb') as f: f.seek(0x40); bid = f.read(0x20).hex()
+            for ver, b in g.builds().items():
+                want = b.get('main', '').lower()
+                if want and bid.startswith(want):
+                    digits = ''.join(c for c in ver if c.isdigit())
+                    if digits: v = int(digits); break
+        except (SystemExit, OSError, ValueError, KeyError, ImportError): v = None
+        _loose[key] = v
+    return _loose[key] if romfs_of(d) is not None else None
 
 
 def romfs_of(vdir):
@@ -132,6 +164,7 @@ def main_npdm(folder):
     """The dump folder's main.npdm: base/exefs/main.npdm, else the newest update's that has one (an update-only dump has the update's exefs/ and romfs/)"""
     f = folder / 'base/exefs/main.npdm'
     if f.is_file(): return f
+    if loose_version(folder) is not None: return folder / 'exefs/main.npdm'   # a loose folder: its own
     for _, v in sorted(updates(folder).items(), reverse=True):
         if (v / 'exefs/main.npdm').is_file(): return v / 'exefs/main.npdm'
     return None
@@ -139,6 +172,7 @@ def main_npdm(folder):
 
 def is_dump(folder):   # whether a folder has the layout above: exefs/main.npdm and romfs/ in base/ or in an update (an update whose RomFS and ExeFS are complete
     # needs no base/ at all; one that keeps only the update's romfs/ takes base/exefs; packing the base version itself then fails on its missing parts)
+    if loose_version(folder) is not None: return True   # exefs/ and romfs/ at the top, of a build the profile knows
     return main_npdm(folder) is not None and (romfs_of(folder / 'base') is not None or any(romfs_of(v) is not None for v in updates(folder).values()))
 
 
@@ -164,7 +198,8 @@ def nup_scan(path):
     return app, vers, dlc
 
 
-def version_dir(dump, vers, ver):   # the folder of a version scan() found: updates/<version>/ (its entry), or the base's
+def version_dir(dump, vers, ver):   # the folder of a version scan() found: updates/<version>/ (its entry), or the base's; a loose folder's version: the folder
+    if ver == 0 and loose_version(dump) == 0: return Path(dump)
     return vers[ver] if ver else romfs.Path(f'{nup.open_nup(dump).path}:base') if nup.is_nup(dump) else dump / 'base'
 
 
