@@ -2203,17 +2203,7 @@ public final class MainActivity extends Activity {
         String where = game.getName() + "/" + VersionFolder.target(v) + "/";
         new AlertDialog.Builder(this).setTitle(R.string.fw_arrange_title)
                 .setMessage(getString(R.string.fw_arrange, DumpLayout.name(v), where))
-                .setPositiveButton(R.string.fw_arrange_ok, (d, w) -> new Thread(() -> {
-                    String err = null;
-                    try { VersionFolder.arrange(game, v); } catch (IOException e) { err = e.getMessage(); }
-                    android.util.Log.i("Swap2Native", "Add game: " + game + (err == null ? " arranged as a dump (" + where + ")" : " not arranged: " + err));
-                    String fe = err;
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        if (fe != null) { error(getString(R.string.fw_arrange_failed, fe)); return; }
-                        addAll(java.util.Collections.singletonList(game), true);
-                    });
-                }, "nx-arrange").start())
+                .setPositiveButton(R.string.fw_arrange_ok, (d, w) -> arrange(game, v, where))
                 .setNeutralButton(R.string.s2_pick_pack, (d, w) -> {
                     pendingGame = game;
                     pendingId = null;
@@ -2221,6 +2211,51 @@ public final class MainActivity extends Activity {
                     pickFolder(PICK_PACK, getString(R.string.s2_pick_pack_title));
                 })
                 .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    /**
+     * The move itself, off the main thread, behind a window that cannot be dismissed: what is moving and how far (files done of all, a bar), so it is never a
+     * silent wait. The screen stays on while it runs. Closing the app part way loses nothing: adding the folder again finishes the move (VersionFolder.pending)
+     */
+    private void arrange(File game, long v, String where) {
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, 0);
+        android.widget.TextView line = new android.widget.TextView(this);
+        line.setText(getString(R.string.fw_arranging_start, where));
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        box.addView(line);
+        box.addView(bar);
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle(R.string.fw_arranging_title).setView(box).setCancelable(false).create();
+        dlg.show();
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new Thread(() -> {
+            String err = null;
+            try {
+                VersionFolder.arrange(game, v, (what, done, total) -> runOnUiThread(() -> {
+                    if (total < 0) {
+                        bar.setIndeterminate(true);
+                        line.setText(getString(R.string.fw_arranging_part, what));
+                    } else {
+                        bar.setIndeterminate(false);
+                        bar.setMax((int) Math.max(1, total));
+                        bar.setProgress((int) done);
+                        line.setText(getString(R.string.fw_arranging_files, what, done, total));
+                    }
+                }));
+            } catch (IOException | RuntimeException e) { err = e.getMessage(); }
+            android.util.Log.i("Swap2Native", "Add game: " + game + (err == null ? " arranged as a dump (" + where + ")" : " not arranged: " + err));
+            String fe = err;
+            runOnUiThread(() -> {
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (dlg.isShowing()) try { dlg.dismiss(); } catch (RuntimeException ignored) { }
+                if (isFinishing() || isDestroyed()) return;
+                if (fe != null) { error(getString(R.string.fw_arrange_failed, fe)); return; }
+                addAll(java.util.Collections.singletonList(game), true);
+            });
+        }, "nx-arrange").start();
     }
 
     private void added(List<Pick> picks, boolean single) {
@@ -2237,6 +2272,10 @@ public final class MainActivity extends Activity {
                 if (Nup.isNup(k.game)) LauncherTutorial.importProblem(this, k.error, this::openNupPicker);
                 else error(k.error);
                 return;
+            }
+            if (VersionFolder.pending(k.game)) {   // FE Weave Native: exefs/ and romfs/ at the top (as PC emulators load it), or a move of them cut short: arranged as a dump here
+                long v = VersionFolder.version(k.game, Profile.of(k.id));
+                if (v >= 0) { offerArrange(k.game, v); return; }
             }
             if (k.refused != null) {   // Play's own check refused it (another version or build, the base alone, …): why, now, and no card that Play would refuse
                 String msg = dumpRefusal(k);
@@ -2259,10 +2298,6 @@ public final class MainActivity extends Activity {
                         .setMessage(getString(R.string.s2_add_attention, k.name, k.holdsShown == null ? "" : k.holdsShown))
                         .setPositiveButton(android.R.string.ok, null).show();
                 return;
-            }
-            if (VersionFolder.is(k.game)) {   // FE Weave Native: exefs/ and romfs/ at the top, as PC emulators load it: arranged as a dump here, if it is a version this app runs
-                long v = VersionFolder.version(k.game, Profile.of(k.id));
-                if (v >= 0) { offerArrange(k.game, v); return; }
             }
             pendingGame = k.game;
             pendingId = k.id;

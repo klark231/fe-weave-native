@@ -731,9 +731,13 @@
     <string name="s2_add_added_dump">Added %1$s. It is prepared the first time you play it.</string>
     <string name="s2_add_no_pack_title">Pack not found</string>
     <string name="fw_arrange_title">Arrange as a dump?</string>
-    <string name="fw_arrange">This folder is one version\'s files (exefs/ and romfs/), as PC emulators load a game: %1$s, a version this app runs. To prepare it on this phone, its exefs/ and romfs/ are moved into %2$s. They are renamed in place, nothing is copied, and it takes a moment. An emulator that loads this folder as it is now would need the new path.</string>
+    <string name="fw_arrange">This folder holds the game as one version\'s files (exefs/ and romfs/ at its top, as PC emulators load it), or a move of them that was cut short: %1$s, a version this app runs. To prepare it on this phone, they are moved into %2$s. They are renamed in place, nothing is copied, and a window shows how far it is. If it is stopped, add the folder again to finish. An emulator that loads this folder as it is now would need the new path.</string>
     <string name="fw_arrange_ok">Arrange and add</string>
-    <string name="fw_arrange_failed">The folder could not be arranged, and nothing was moved: %1$s</string>
+    <string name="fw_arrange_failed">The folder could not be fully arranged: %1$s. What was moved stays moved; add the folder again to try the rest.</string>
+    <string name="fw_arranging_title">Arranging the game folder</string>
+    <string name="fw_arranging_start">Moving into %1$s…</string>
+    <string name="fw_arranging_part">Moving %1$s…</string>
+    <string name="fw_arranging_files">Moving %1$s: %2$d of %3$d files</string>
     <string name="s2_add_no_pack">No pack was found for it, and this folder is one version\'s files (exefs/ and romfs/), not a whole dump. Pick the pack folder (with pack.tsv), or add the whole dump (the folder with base/ or updates/, or its .nup) to prepare it on this phone.</string>
     <string name="s2_guide_title">Getting started</string>
     <string name="s2_guide_replay">Learn how to add a game and solve .nup import problems</string>
