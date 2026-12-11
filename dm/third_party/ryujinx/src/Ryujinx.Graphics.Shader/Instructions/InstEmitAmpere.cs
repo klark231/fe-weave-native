@@ -266,6 +266,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
         // compute tables), texture slot t to c[2] + 0x20 + 8 t and image slot i to c[2] + 0x120 + 8 i (NVN's handle tables). Other offsets stay.
         private static (int Bank, int Offset) AMapC0(EmitterContext context, int bank, int offset)
         {
+            // NVN2 push blocks: the game pushes up to eight blocks of 0x100 bytes per stage group and its shaders read block k as constant bank 24 + k. They are one
+            // buffer here, c[24], block k at 0x100 k (the host's DMSH_PUSH_BLOCKS)
+            if (bank > 24 && bank < 32)
+            {
+                return (24, offset + (bank - 24) * 0x100);
+            }
+
             int[] layout = bank == 0 ? context.TranslatorContext.GpuAccessor.QueryAmpereComputeC0Layout() : null;
 
             if (layout == null || layout.Length < 5)

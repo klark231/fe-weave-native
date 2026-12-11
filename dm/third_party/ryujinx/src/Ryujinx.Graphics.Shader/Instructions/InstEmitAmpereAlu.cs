@@ -716,7 +716,16 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             if (x.Opcode == 0xabb)
             {
-                ALoadConstant(context, x, x.Bits(54, 59), Register(x.Bits(24, 30), RegisterType.Uniform), (int)x.SignedField(38, 54), uniform: true);
+                (int ubank, int uoffset) = AMapC0(context, x.Bits(54, 59), (int)x.SignedField(38, 54));
+
+                if (ubank == 24 && x.Bits(54, 59) > 24)
+                {
+                    ALoadConstant(context, x, ubank, Register(x.Bits(24, 30), RegisterType.Uniform), uoffset, uniform: true);
+                }
+                else
+                {
+                    ALoadConstant(context, x, x.Bits(54, 59), Register(x.Bits(24, 30), RegisterType.Uniform), (int)x.SignedField(38, 54), uniform: true);
+                }
             }
             else
             {
@@ -757,7 +766,16 @@ namespace Ryujinx.Graphics.Shader.Instructions
             }
             else
             {
-                ALoadConstant(context, x, x.Bits(54, 59), Register(x.Ra, RegisterType.Gpr), (int)x.SignedField(38, 54), uniform: false);
+                (int pbank, int poffset) = AMapC0(context, x.Bits(54, 59), (int)x.SignedField(38, 54));
+
+                if (pbank == 24 && x.Bits(54, 59) > 24)
+                {
+                    ALoadConstant(context, x, pbank, Register(x.Ra, RegisterType.Gpr), poffset, uniform: false);
+                }
+                else
+                {
+                    ALoadConstant(context, x, x.Bits(54, 59), Register(x.Ra, RegisterType.Gpr), (int)x.SignedField(38, 54), uniform: false);
+                }
             }
         }
 
