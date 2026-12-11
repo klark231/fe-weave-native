@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GAME: 04007EF01F8AE000
+  GAME: 04007EF01F8AE000,0400A58024718000
   APP: feweave
   LABEL: FE Weave Native
   NDK_VERSION: 28.2.13676358

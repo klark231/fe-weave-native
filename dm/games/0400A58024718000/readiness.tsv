@@ -1,0 +1,8 @@
+# What this game needs of an Android phone, for the launcher's readiness check (android/README.md "Readiness check"; the format in dm/games/README.md "Readiness rows").
+# <required|degraded> <TAB> <fact> <TAB> <at least> <TAB> <title>: <why>. Facts: what vka_readiness.c reports, ram_gib (ActivityManager totalMem in GiB) and android.sdk.
+
+# Provisional profile made from the ExeFS alone, never run: bring-up
+status	bring-up
+
+# Memory from the profile alone: app_pool 0x240000000 gives the game the Switch 2's 9 GiB, which a phone of less than about 12 GB cannot back. Not measured for this game
+required	ram_gib	10	Memory: the game is given the Switch 2's 9 GB, which a phone with less than about 12 GB cannot give it

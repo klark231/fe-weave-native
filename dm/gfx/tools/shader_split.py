@@ -775,7 +775,8 @@ def kpka_entries(path):
         h = f.read(16)
         if h[:4] != KPKA: return None
         ver, feat, n = h[4], struct.unpack_from('<H', h, 6)[0], struct.unpack_from('<I', h, 8)[0]
-        if ver != 4 or feat: red(f'{path}: PAK version {ver}, features {feat:#x}: only version 4 with a plain entry table is known')
+        if ver != 4 or feat & ~0x70: red(f'{path}: PAK version {ver}, features {feat:#x}: only version 4 with a plain entry table is known (0x10 / 0x20 are taken)')
+        if feat: print(f'[YELLOW] {os.path.basename(path)}: PAK features {feat:#x} (extra tables after the entry table, skipped); {n} entries', flush=True)
         t = f.read(0x30 * n)
     return [(lo | hi << 32, off, csz, usz, attr) for lo, hi, off, csz, usz, attr, _ in struct.iter_unpack('<IIqqqqQ', t)]
 
@@ -783,15 +784,16 @@ def kpka_data(d, e, head=None):
     """An entry's data (head: only its first bytes)"""
     import zlib
     _, off, csz, usz, attr = e; raw = d[off:off + csz]
+    if raw[:4] == b'\x28\xb5\x2f\xfd' and attr & 0xf != 2: attr = (attr & ~0xf) | 2
     if attr & 0xf == 0: return raw[:head] if head else raw
     if attr & 0xf == 1: return zlib.decompressobj(-15).decompress(raw, head or 0)
     if attr & 0xf == 2:
         zstd = zstd_mod()
         if not head: return zstd.decompress(raw)
         return zstd.ZstdDecompressor().decompress(raw, max_length=head)
-    red(f'PAK entry {e[0]:016x}: compression {attr & 0xf} is not known')
+    raise ValueError(f'PAK entry {e[0]:016x}: compression {attr & 0xf} is not known')
 
-def kpka_jobs(files, parts=64):
+def kpka_jobs(files, parts=256):
     """The game reads its PAKs as one view: a path in a later patch PAK (re_chunk_000.pak.patch_NNN.pak, in name order after re_chunk_000.pak) replaces the same path hash in earlier ones.
     Only the newest copy of each path is scanned, so shaders of replaced files do not enter the tables. → ([(path, rel, entries), …] in about equal stored sizes, the PAK paths taken)"""
     paks = [(p, r) for p, r in files if p.endswith('.pak') and kpka_entries(p) is not None]
@@ -806,7 +808,28 @@ def kpka_jobs(files, parts=64):
     jobs += [(p_, r_, tuple(es)) for (p_, r_), es in cur.items()]
     return jobs, {p for p, _ in paks}
 
+def sdf_shaders_v2(d, label, n):
+    if 0x18 + 0x110 * n > len(d): return None
+    first = next((o for i in range(n) for o in struct.unpack_from('<6Q', d, 0x18 + 0x110 * i + 0x10) if o), None)
+    if first is None or d[first + 0x58:first + 0x5c] != CTL_MAGIC: return None
+    out = []
+    for i in range(n):
+        offs = struct.unpack_from('<6Q', d, 0x18 + 0x110 * i + 0x10)
+        for st, o in zip(SDF_STAGES, offs):
+            if not o: continue
+            if o + 0x58 > len(d): red(f'{label} SDF entry {i} {st}: record at {o:#x} past the end'); continue
+            nctl, ncode = struct.unpack_from('<II', d, o + 8)
+            b = span(d, o + 0x58, nctl + ncode, f'{label} SDF entry {i} {st}'); ctl, code = b[:nctl], b[nctl:]
+            why = check(label, st, ctl, code)
+            s2 = nvn2_stage(ctl, code) if not why and nvn2_ctl(ctl) else None
+            if not why and s2 and s2 != st and not (s2 in ('ts', 'ms')): why = f'the stage {s2} does not match the entry slot'
+            if why: red(f'{label} SDF entry {i} {st}: {why}'); continue
+            out.append((f'{label}#SDF#var{i}', s2 or st, ctl, code))
+    return out
+
 def sdf_shaders(d, label):
+    _n = struct.unpack_from('<H', d, 6)[0] if len(d) >= 8 else 0
+    if _n and (_v2 := sdf_shaders_v2(d, label, _n)) is not None: return _v2
     """RE Engine shader definition ('SDF\\0', 2,685 entries in Monster Hunter Rise's PAKs): u16 version 1, u16 entry count, u64, then 0x108-byte entries from +0x10. Entry +0x10: six u64 offsets
     (vertex, hull, domain, geometry, pixel, compute; 0 = no stage), each to {u32 control length, u32 code length} followed by the control section and the code area. Compute code has no header.
     The stages of one entry form a program, so its vertex / pixel stages are a pair"""
@@ -824,11 +847,19 @@ def sdf_shaders(d, label):
             out.append((f'{label}#SDF#var{i}', st, ctl, code))
     return out
 
+KPKA_SKIPPED = collections.Counter()
 def kpka_shaders(path, rel, ents, out):
     from romfs import mmap
     with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
         for e in ents:
-            if e[3] >= 0x10 and kpka_data(d, e, 4) == b'SDF\0': out.extend(sdf_shaders(kpka_data(d, e), f'/{rel}#{e[0]:016x}'))
+            if e[1] < 0 or e[2] <= 0 or e[1] + e[2] > len(d): KPKA_SKIPPED['range'] += 1; continue
+            try: head = kpka_data(d, e, 4)
+            except Exception: KPKA_SKIPPED[f'attr {e[4]:#x}'] += 1; continue
+            if e[3] >= 0x10 and head == b'SDF\0':
+                try: body = kpka_data(d, e)
+                except Exception: KPKA_SKIPPED[f'SDF attr {e[4]:#x}'] += 1; continue
+                out.extend(sdf_shaders(body, f'/{rel}#{e[0]:016x}'))
+    if KPKA_SKIPPED: print(f'[YELLOW] {rel}: PAK entries not decoded: {dict(KPKA_SKIPPED)}', flush=True); KPKA_SKIPPED.clear()
 
 PKZL, PGDAT = b'pkzl', b'DAT\0'
 PG_STAGES = {b'VSO\0': 'vs', b'HSO\0': 'hs', b'DSO\0': 'ds', b'GSO\0': 'gs', b'PSO\0': 'ps', b'CSO\0': 'cs'}
